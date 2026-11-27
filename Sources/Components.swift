@@ -91,6 +91,29 @@ struct Card<Content: View>: View {
     }
 }
 
+// Where the app points when something needs the server it does not have.
+enum ServerProject {
+    static let url = URL(string: "https://github.com/mews-se/wallconnectorlog")!
+}
+
+// A tab in direct mode: the charger keeps no history, so what the tab would
+// show comes with the server.
+struct ServerOnlyView: View {
+    let title: LocalizedStringKey
+    let text: LocalizedStringKey
+
+    var body: some View {
+        ContentUnavailableView {
+            Label(title, systemImage: "server.rack")
+        } description: {
+            Text(text)
+        } actions: {
+            Link("About the server", destination: ServerProject.url)
+                .buttonStyle(.bordered)
+        }
+    }
+}
+
 struct ErrorCard: View {
     let message: String
     let retry: () -> Void

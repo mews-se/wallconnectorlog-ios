@@ -11,7 +11,12 @@ struct SessionsView: View {
     var body: some View {
         NavigationStack {
             Group {
-                if !sessions.isEmpty {
+                if api.isDirect {
+                    ServerOnlyView(
+                        title: "Sessions come with the server",
+                        text: "The Wall Connector keeps no history, so a phone reading it on its own cannot list past charges. The WallConnectorLog server logs the charger around the clock and fills this tab."
+                    )
+                } else if !sessions.isEmpty {
                     List {
                         ForEach(grouped) { group in
                             Section {
@@ -51,11 +56,13 @@ struct SessionsView: View {
             }
             .navigationTitle("Sessions")
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    ShareLink(item: SessionsCSV(sessions: sessions), preview: sharePreview) {
-                        Label("Export CSV", systemImage: "square.and.arrow.up")
+                if !api.isDirect {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        ShareLink(item: SessionsCSV(sessions: sessions), preview: sharePreview) {
+                            Label("Export CSV", systemImage: "square.and.arrow.up")
+                        }
+                        .disabled(sessions.isEmpty)
                     }
-                    .disabled(sessions.isEmpty)
                 }
             }
             .refreshable { await load() }
@@ -93,6 +100,7 @@ struct SessionsView: View {
     }
 
     private func load() async {
+        guard !api.isDirect else { return }
         do {
             sessions = try await api.sessions()
             error = nil

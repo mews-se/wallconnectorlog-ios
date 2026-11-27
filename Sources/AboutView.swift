@@ -5,6 +5,7 @@ struct AboutView: View {
     private static let developer = "Martin Stockzell (mews-se)"
 
     @AppStorage("serverURL") private var serverURL = ""
+    @AppStorage("source") private var source = Source.server
     @AppStorage("grafanaURL") private var grafanaURL = ""
     // one reading of /api/live, for the server's own Grafana pointer
     @State private var live: Live?
@@ -81,7 +82,11 @@ struct AboutView: View {
             Section {
                 // the row opens the server's own dashboard - its code is already
                 // one step away through Source code above
-                if !Server.isDemo(serverURL), let base = Server.baseURL(serverURL) {
+                if source == .wallConnector, !Server.isDemo(serverURL),
+                   let host = Server.chargerURL(serverURL)?.host {
+                    PlainRow(icon: "ev.charger.fill", title: "Wall Connector",
+                             detail: "\(host), read directly without a server")
+                } else if source == .server, !Server.isDemo(serverURL), let base = Server.baseURL(serverURL) {
                     LinkRow(icon: "ev.charger.fill", title: "WallConnectorLog server",
                             detail: base.absoluteString, url: base.absoluteString)
                     if let grafana = Server.grafanaURL(setting: grafanaURL, server: serverURL, live: live) {
@@ -107,8 +112,8 @@ struct AboutView: View {
         .navigationTitle("About WallConnectorLog")
         .navigationBarTitleDisplayMode(.inline)
         .task {
-            guard !Server.isDemo(serverURL) else { return }
-            live = try? await Server.make(serverURL)?.live()
+            guard source == .server, !Server.isDemo(serverURL) else { return }
+            live = try? await Server.make(serverURL, source: .server)?.live()
         }
     }
 }

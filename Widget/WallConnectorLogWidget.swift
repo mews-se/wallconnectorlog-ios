@@ -30,6 +30,8 @@ struct Entry: TimelineEntry {
 
     let date: Date
     var state: State
+    // whether the app reads the charger itself, for the message when it fails
+    var direct = false
     var stateText = ""
     // when the server last read the charger
     var reading: Date?
@@ -99,11 +101,15 @@ struct Provider: TimelineProvider {
     }
 
     private func fetch() async -> Entry {
-        guard let api = Server.make(WidgetBridge.serverURL) else { return Entry(state: .noServer) }
+        guard let api = Server.make(WidgetBridge.serverURL, source: WidgetBridge.source) else {
+            return Entry(state: .noServer)
+        }
         do {
             return Entry(try await api.live())
         } catch {
-            return Entry(state: .unreachable)
+            var entry = Entry(state: .unreachable)
+            entry.direct = api.isDirect
+            return entry
         }
     }
 }
@@ -116,9 +122,9 @@ struct WidgetView: View {
     var body: some View {
         switch entry.state {
         case .noServer:
-            message("Set the server address in the app")
+            message("Set the address in the app")
         case .unreachable:
-            message("Server unreachable")
+            message(entry.direct ? "Wall Connector unreachable" : "Server unreachable")
         default:
             if family == .systemMedium {
                 HStack(alignment: .top, spacing: 12) {

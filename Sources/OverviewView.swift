@@ -20,9 +20,9 @@ struct OverviewView: View {
             ScrollView {
                 if let live {
                     VStack(spacing: 12) {
-                        FlowCard(live: live)
+                        FlowCard(live: live, direct: api.isDirect)
                         if !reachable {
-                            Label("Server unreachable — showing the last answer", systemImage: "wifi.exclamationmark")
+                            Label(unreachable, systemImage: "wifi.exclamationmark")
                                 .font(.footnote)
                                 .foregroundStyle(.orange)
                         } else if live.ok == false {
@@ -38,14 +38,18 @@ struct OverviewView: View {
                         if let spot = live.spot {
                             spotTile(spot, session: live.openSession)
                         }
-                        PowerChartCard(points: history, hours: $chartHours)
-                            .onChange(of: chartHours) { Task { await loadHistory() } }
-                        GridQualityCard(points: history)
-                            .id(chartHours)
+                        if api.isDirect {
+                            HistoryPointer()
+                        } else {
+                            PowerChartCard(points: history, hours: $chartHours)
+                                .onChange(of: chartHours) { Task { await loadHistory() } }
+                            GridQualityCard(points: history)
+                                .id(chartHours)
+                        }
                         if let lt = live.lifetime {
                             LifetimeCard(lifetime: lt, api: api)
                         }
-                        if !api.isDemo,
+                        if !api.isDemo, !api.isDirect,
                            let grafana = Server.grafanaURL(setting: grafanaURL, server: serverURL, live: live) {
                             Link(destination: grafana) {
                                 Label("Graphs in Grafana", systemImage: "chart.xyaxis.line")
@@ -75,6 +79,12 @@ struct OverviewView: View {
         }
     }
 
+    private var unreachable: LocalizedStringKey {
+        api.isDirect
+            ? "Wall Connector unreachable — showing the last answer"
+            : "Server unreachable — showing the last answer"
+    }
+
     private func tiles(_ live: Live) -> some View {
         let v = live.vitals
         return LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible())], spacing: 12) {
@@ -102,18 +112,17 @@ struct OverviewView: View {
                 value: "\(Fmt.temp(v?.pcbaTempC)) / \(Fmt.temp(v?.mcuTempC))",
                 tint: .teal
             )
-            NavigationLink {
-                WifiHistoryView(api: api)
-            } label: {
-                StatTile(
-                    icon: "wifi",
-                    title: live.deviceText("wifi_ssid") ?? "Wi-Fi",
-                    value: live.deviceNumber("wifi_rssi").map { "\(Int($0)) dBm" } ?? "–",
-                    tint: wifiTint(live.deviceNumber("wifi_rssi")),
-                    opens: true
-                )
+            // The signal history is the server's; read directly there is only now.
+            if api.isDirect {
+                wifiTile(live)
+            } else {
+                NavigationLink {
+                    WifiHistoryView(api: api)
+                } label: {
+                    wifiTile(live, opens: true)
+                }
+                .buttonStyle(.plain)
             }
-            .buttonStyle(.plain)
             StatTile(
                 icon: "powerplug.fill",
                 title: "Grid",
@@ -121,6 +130,16 @@ struct OverviewView: View {
                 tint: .indigo
             )
         }
+    }
+
+    private func wifiTile(_ live: Live, opens: Bool = false) -> StatTile {
+        StatTile(
+            icon: "wifi",
+            title: live.deviceText("wifi_ssid") ?? "Wi-Fi",
+            value: live.deviceNumber("wifi_rssi").map { "\(Int($0)) dBm" } ?? "–",
+            tint: wifiTint(live.deviceNumber("wifi_rssi")),
+            opens: opens
+        )
     }
 
     // The price this quarter hour, and while a car is plugged in what the
@@ -179,16 +198,17 @@ struct OverviewView: View {
     private func load() async {
         do {
             let fresh = try await api.live()
-            async let points = api.history(hours: chartHours)
             live = fresh
             WidgetBridge.refresh(with: fresh)
-            history = (try? await points) ?? history
+            if !api.isDirect {
+                history = (try? await api.history(hours: chartHours)) ?? history
+            }
             reachable = true
             error = nil
         } catch {
             reachable = false
             if live == nil {
-                self.error = "Could not reach the server.\n\(error.localizedDescription)"
+                self.error = "Could not reach \(api.peer).\n\(error.localizedDescription)"
             }
         }
     }
@@ -205,6 +225,7 @@ struct OverviewView: View {
 // lights up green where energy is moving.
 private struct FlowCard: View {
     let live: Live
+    let direct: Bool
 
     var body: some View {
         VStack(spacing: 14) {
@@ -256,8 +277,8 @@ private struct FlowCard: View {
                     .font(.title3.weight(.semibold))
                     .foregroundStyle(.secondary)
             }
-            if let session = live.openSession {
-                Text(verbatim: "Session · \(Fmt.kwh(session.energyWh)) · \(Fmt.duration(session.durationS))")
+            if let sessionLine {
+                Text(verbatim: sessionLine)
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             }
@@ -265,6 +286,21 @@ private struct FlowCard: View {
         .padding(16)
         .frame(maxWidth: .infinity)
         .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
+    }
+
+    // The server's open session when there is one. Read directly, the
+    // charger's own counters stand in: the running charge while a car is
+    // plugged in, and the last one's energy after it has left, which is the
+    // only history a Wall Connector keeps.
+    private var sessionLine: String? {
+        if let session = live.openSession {
+            return "Session · \(Fmt.kwh(session.energyWh)) · \(Fmt.duration(session.durationS))"
+        }
+        guard direct, let v = live.vitals, let wh = v.sessionEnergyWh else { return nil }
+        if live.connected {
+            return "Session · \(Fmt.kwh(wh)) · \(Fmt.duration(v.sessionS))"
+        }
+        return wh > 0 ? "Last session · \(Fmt.kwh(wh))" : nil
     }
 
     private var stateChip: some View {
@@ -416,6 +452,22 @@ private struct GridVoltageChart: View {
             text = text + Text(verbatim: " · " + hz.formatted(.number.precision(.fractionLength(2))) + " Hz")
         }
         return text
+    }
+}
+
+// Stands where the charts over time would be when the app reads the charger
+// itself, and says where they come from.
+private struct HistoryPointer: View {
+    var body: some View {
+        Card(title: "Charts over time") {
+            Text("The Wall Connector keeps no history. The WallConnectorLog server logs it around the clock and gives this page its power and grid quality charts, the Sessions and Statistics tabs and the Wi-Fi and counter histories.")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+            Link(destination: ServerProject.url) {
+                Label("About the server", systemImage: "server.rack")
+                    .font(.subheadline.weight(.medium))
+            }
+        }
     }
 }
 
@@ -585,21 +637,24 @@ private struct LifetimeCard: View {
                 CardRow(title: "Thermal foldbacks", value: Fmt.count(lifetime.thermalFoldbacks))
                 CardRow(title: "Alert counter", value: Fmt.count(lifetime.alertCount))
                 CardRow(title: "Uptime", value: Fmt.days(lifetime.uptimeS))
-                NavigationLink {
-                    LifetimeHistoryView(api: api)
-                } label: {
-                    HStack {
-                        Text("Charger counter vs logged energy")
-                            .foregroundStyle(.tint)
-                        Spacer()
-                        Image(systemName: "chevron.right")
-                            .font(.caption)
-                            .foregroundStyle(.tertiary)
+                // the comparison needs the server's daily readings and sessions
+                if !api.isDirect {
+                    NavigationLink {
+                        LifetimeHistoryView(api: api)
+                    } label: {
+                        HStack {
+                            Text("Charger counter vs logged energy")
+                                .foregroundStyle(.tint)
+                            Spacer()
+                            Image(systemName: "chevron.right")
+                                .font(.caption)
+                                .foregroundStyle(.tertiary)
+                        }
+                        .font(.subheadline)
+                        .padding(.top, 4)
                     }
-                    .font(.subheadline)
-                    .padding(.top, 4)
+                    .buttonStyle(.plain)
                 }
-                .buttonStyle(.plain)
             }
         }
     }

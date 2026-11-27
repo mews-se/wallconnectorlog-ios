@@ -85,6 +85,11 @@ enum Fmt {
         return "\(s / 86_400) days"
     }
 
+    // Charger uptime runs to months, where hours are the interesting part.
+    static func daysHours(_ s: Int) -> String {
+        "\(s / 86_400) d \(s % 86_400 / 3600) h"
+    }
+
     static func count(_ n: Int?) -> String {
         n.map { $0.formatted() } ?? "–"
     }

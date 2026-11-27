@@ -58,7 +58,7 @@ struct TechnicalView: View {
             ("Firmware branch", live.deviceText("git_branch")),
             ("Backend", live.deviceText("web_service")),
             ("Config status", v?.text("config_status")),
-            ("Uptime", v?.number("uptime_s").map { daysHours(Int($0)) }),
+            ("Uptime", v?.number("uptime_s").map { Fmt.daysHours(Int($0)) }),
             ("IEEE 1547 trip settings", live.deviceText("IEEE1547VfTripsCrc")),
             ("IEEE 1547 ride-through", live.deviceText("IEEE1547RideThruMomentaryCessationCrc")),
             ("IEEE 1547 combined", live.deviceText("IEEE1547CombinedComplianceCrc")),
@@ -172,11 +172,6 @@ struct TechnicalView: View {
         value.map { $0.formatted(.number.precision(.fractionLength(1))) + " V" }
     }
 
-    // Charger uptime runs to months, where hours are the interesting part.
-    private func daysHours(_ s: Int) -> String {
-        "\(s / 86_400) d \(s % 86_400 / 3600) h"
-    }
-
     // The charger's lists are numeric codes; an empty list is the good case.
     private func list(_ value: JSONValue?) -> String? {
         guard case .array(let items)? = value else { return nil }
@@ -190,7 +185,7 @@ struct TechnicalView: View {
             error = nil
         } catch {
             if live == nil {
-                self.error = "Could not reach the server.\n\(error.localizedDescription)"
+                self.error = "Could not reach \(api.peer).\n\(error.localizedDescription)"
             }
         }
     }

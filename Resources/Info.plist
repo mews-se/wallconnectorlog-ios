@@ -26,7 +26,7 @@
 		<true/>
 	</dict>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>WallConnectorLog reads charging data from your WallConnectorLog server on the local network.</string>
+	<string>WallConnectorLog reads charging data from your WallConnectorLog server or your Wall Connector on the local network.</string>
 	<key>UILaunchScreen</key>
 	<dict/>
 	<key>UISupportedInterfaceOrientations</key>

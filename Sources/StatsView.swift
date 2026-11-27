@@ -15,7 +15,13 @@ struct StatsView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                if !sessions.isEmpty {
+                if api.isDirect {
+                    ServerOnlyView(
+                        title: "Statistics come with the server",
+                        text: "The totals, the energy per day and per month and the records are made from the server's session log. The Wall Connector itself keeps only the lifetime counters, which the Overview shows."
+                    )
+                    .padding(.top, 80)
+                } else if !sessions.isEmpty {
                     let stats = SessionStats(sessions: sessions, now: Date())
                     VStack(spacing: 12) {
                         Picker("Period", selection: $periodRaw) {
@@ -97,6 +103,7 @@ struct StatsView: View {
     }
 
     private func load() async {
+        guard !api.isDirect else { return }
         do {
             sessions = try await api.sessions()
             error = nil

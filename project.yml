@@ -41,7 +41,7 @@ targets:
           - UIInterfaceOrientationPortrait
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
-        NSLocalNetworkUsageDescription: WallConnectorLog reads charging data from your WallConnectorLog server on the local network.
+        NSLocalNetworkUsageDescription: WallConnectorLog reads charging data from your WallConnectorLog server or your Wall Connector on the local network.
     entitlements:
       path: Resources/WallConnectorLog.entitlements
       properties:
@@ -59,6 +59,7 @@ targets:
       - Widget
       - Sources/Models.swift
       - Sources/APIClient.swift
+      - Sources/WallConnectorApi.swift
       - Sources/Format.swift
       - Sources/Demo.swift
       - Sources/WidgetBridge.swift

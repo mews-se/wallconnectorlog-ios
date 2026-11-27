@@ -2,19 +2,23 @@ import SwiftUI
 
 struct RootView: View {
     @AppStorage("serverURL") private var serverURL = ""
+    @AppStorage("source") private var source = Source.server
 
     var body: some View {
         Group {
-            if let api = Server.make(serverURL) {
+            if let api = Server.make(serverURL, source: source) {
+                // A new address or source rebuilds the tabs, so their polls
+                // follow it instead of the task they started with.
+                let key = source.rawValue + "|" + serverURL
                 TabView {
                     Tab("Overview", systemImage: "gauge.with.dots.needle.50percent") {
-                        OverviewView(api: api)
+                        OverviewView(api: api).id(key)
                     }
                     Tab("Sessions", systemImage: "bolt.fill") {
-                        SessionsView(api: api)
+                        SessionsView(api: api).id(key)
                     }
                     Tab("Statistics", systemImage: "chart.bar.fill") {
-                        StatsView(api: api)
+                        StatsView(api: api).id(key)
                     }
                     Tab("Settings", systemImage: "gearshape.fill") {
                         SettingsView()
@@ -24,16 +28,21 @@ struct RootView: View {
                 OnboardingView()
             }
         }
-        .onChange(of: serverURL, initial: true) {
-            WidgetBridge.mirror(serverURL: serverURL)
-        }
+        .onChange(of: serverURL, initial: true) { mirror() }
+        .onChange(of: source) { mirror() }
+    }
+
+    private func mirror() {
+        WidgetBridge.mirror(serverURL: serverURL, source: source)
     }
 }
 
 struct OnboardingView: View {
     @AppStorage("serverURL") private var serverURL = ""
+    @AppStorage("source") private var source = Source.server
 
     @State private var draft = ""
+    @State private var choice = Source.server
     @State private var result: SettingsView.TestResult?
     @State private var testing = false
 
@@ -43,17 +52,23 @@ struct OnboardingView: View {
             AppIconImage()
             Text("WallConnectorLog")
                 .font(.largeTitle.bold())
-            Text("Your WallConnectorLog server logs the charger around the clock. The app is its phone-sized window.")
+            Picker("Source", selection: $choice) {
+                Text("Server").tag(Source.server)
+                Text("Wall Connector").tag(Source.wallConnector)
+            }
+            .pickerStyle(.segmented)
+            .onChange(of: choice) { result = nil }
+            Text(intro)
                 .multilineTextAlignment(.center)
                 .foregroundStyle(.secondary)
-            TextField("Server address", text: $draft, prompt: Text(verbatim: "10.0.1.11:4680"))
+            TextField(fieldTitle, text: $draft, prompt: Text(verbatim: example))
                 .keyboardType(.URL)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .padding(12)
                 .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12))
                 .onSubmit { connect() }
-            Text("An address on your own network like 10.0.1.11:4680, or a name behind HTTPS. No server yet? Type demo to look around with sample data.")
+            Text(hint)
                 .font(.footnote)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
@@ -79,12 +94,41 @@ struct OnboardingView: View {
         .background(Color(.systemGroupedBackground))
     }
 
+    private var intro: LocalizedStringKey {
+        switch choice {
+        case .server:
+            "Your WallConnectorLog server logs the charger around the clock. The app is its phone-sized window."
+        case .wallConnector:
+            "Without a server the app reads the Wall Connector itself: what it is doing right now, its counters and the running charge. History comes with the server."
+        }
+    }
+
+    private var fieldTitle: LocalizedStringKey {
+        choice == .server ? "Server address" : "Wall Connector address"
+    }
+
+    private var example: String {
+        choice == .server ? "10.0.1.11:4680" : "10.0.1.19"
+    }
+
+    private var hint: LocalizedStringKey {
+        switch choice {
+        case .server:
+            "An address on your own network like 10.0.1.11:4680, or a name behind HTTPS. No server yet? Type demo to look around with sample data."
+        case .wallConnector:
+            "The Wall Connector's address on your own network, the one your router gave it. Type demo to look around with sample data."
+        }
+    }
+
+    // The source is written first: with the old one still in place the tabs
+    // would try the new address against the wrong kind of host.
     private func connect() {
         Task {
             testing = true
             defer { testing = false }
-            result = await SettingsView.probe(draft)
+            result = await SettingsView.probe(draft, source: choice)
             if case .ok = result {
+                source = choice
                 serverURL = draft.trimmingCharacters(in: .whitespacesAndNewlines)
             }
         }

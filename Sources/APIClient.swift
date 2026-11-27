@@ -2,6 +2,8 @@ import Foundation
 
 protocol WCLApi: Sendable {
     var isDemo: Bool { get }
+    // Reads the charger itself: live readings only, nothing with history.
+    var isDirect: Bool { get }
     func live() async throws -> Live
     func sessions() async throws -> [ChargeSession]
     func session(id: Int) async throws -> ChargeSession?
@@ -10,6 +12,17 @@ protocol WCLApi: Sendable {
     func wifi(hours: Int) async throws -> [WifiPoint]
     func lifetime(days: Int) async throws -> [LifetimeRow]
     func diagnostics() async throws -> Diagnostics
+}
+
+extension WCLApi {
+    // what the app is talking to, for the messages that name it
+    var peer: String { isDirect ? "the Wall Connector" : "the server" }
+}
+
+// What the address in Settings points at: the logger, or the charger itself.
+enum Source: String, CaseIterable {
+    case server
+    case wallConnector
 }
 
 enum Server {
@@ -79,15 +92,35 @@ enum Server {
         return parts.url
     }
 
-    static func make(_ raw: String) -> (any WCLApi)? {
+    // A Wall Connector speaks plain http on port 80 and nothing else, so the
+    // host and a typed port are all that is kept.
+    static func chargerURL(_ raw: String) -> URL? {
+        var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !s.isEmpty else { return nil }
+        if !s.contains("://") { s = "http://" + s }
+        guard var parts = URLComponents(string: s), let host = parts.host, !host.isEmpty else {
+            return nil
+        }
+        parts.scheme = "http"
+        parts.path = ""
+        parts.query = nil
+        parts.fragment = nil
+        return parts.url
+    }
+
+    static func make(_ raw: String, source: Source) -> (any WCLApi)? {
         if isDemo(raw) { return DemoApi() }
-        return baseURL(raw).map(HTTPApi.init)
+        switch source {
+        case .server: return baseURL(raw).map(HTTPApi.init)
+        case .wallConnector: return chargerURL(raw).map(WallConnectorApi.init)
+        }
     }
 }
 
 struct HTTPApi: WCLApi {
     let base: URL
     var isDemo: Bool { false }
+    var isDirect: Bool { false }
 
     private static let session: URLSession = {
         let config = URLSessionConfiguration.default

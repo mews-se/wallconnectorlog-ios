@@ -5,6 +5,7 @@ import Foundation
 // of history, and the same minute always renders the same numbers.
 struct DemoApi: WCLApi {
     var isDemo: Bool { true }
+    var isDirect: Bool { false }
 
     private var now: Int { Int(Date().timeIntervalSince1970) }
 
