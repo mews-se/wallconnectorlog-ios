@@ -121,6 +121,10 @@ struct DemoApi: WCLApi {
         return rows
     }
 
+    func session(id: Int) async throws -> ChargeSession? {
+        try await sessions().first { $0.id == id }
+    }
+
     // Power follows the generated sessions, so a session's own curve and the
     // overview chart tell the same story. A closed session draws current for
     // its charging time and then sits plugged in; the open one is charging now.

@@ -468,11 +468,16 @@ private struct PowerChartCard: View {
 
 struct PowerChart: View {
     let points: [HistoryPoint]
+    // The session detail hands in one reading for all of its charts; the
+    // overview leaves it out and the chart keeps its own.
+    var shared: Binding<Date?>? = nil
 
     // The chart drops its selection when the finger lifts, so the reading
     // keeps the last one and stays where it was let go.
     @State private var selection: Date?
-    @State private var held: Date?
+    @State private var ownHeld: Date?
+
+    private var held: Date? { shared?.wrappedValue ?? ownHeld }
 
     var body: some View {
         // A day of 5 s samples is far more than one chart needs.
@@ -508,7 +513,8 @@ struct PowerChart: View {
             .frame(height: 150)
         }
         .onChange(of: selection) { _, new in
-            if new != nil { held = new }
+            guard let new else { return }
+            if let shared { shared.wrappedValue = new } else { ownHeld = new }
         }
     }
 

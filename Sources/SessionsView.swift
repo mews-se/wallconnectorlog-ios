@@ -138,13 +138,25 @@ private struct SessionRow: View {
 
 struct SessionDetailView: View {
     let api: any WCLApi
-    let session: ChargeSession
     // On a server that prices sessions at the spot price, its cost replaces
     // the price per kWh from Settings, even for a session it could not price.
     let pricedBySpot: Bool
 
     @AppStorage("pricePerKwh") private var pricePerKwh = 0.0
+    // Starts as the list's row and is read again while the session is open.
+    @State private var session: ChargeSession
     @State private var curve: [HistoryPoint] = []
+    // Set once the server has answered for the session's own samples, which
+    // a server older than 1.2 cannot do.
+    @State private var samplesAnswered = false
+    // One reading for all three charts, so a moment can be read across them.
+    @State private var held: Date?
+
+    init(api: any WCLApi, session: ChargeSession, pricedBySpot: Bool) {
+        self.api = api
+        self.pricedBySpot = pricedBySpot
+        _session = State(initialValue: session)
+    }
 
     // Plugged in without drawing current: what is left of the plugged-in time
     // once the charging time is taken out, and how big a part of it that is.
@@ -190,18 +202,21 @@ struct SessionDetailView: View {
                 }
                 if curve.count > 1 {
                     Card(title: "Power") {
-                        PowerChart(points: curve)
+                        PowerChart(points: curve, shared: $held)
                     }
                     Card(title: "Temperature") {
-                        TemperatureChart(points: curve)
-                            .frame(height: 150)
+                        TemperatureChart(points: curve, held: $held)
                     }
                     if curve.contains(where: { $0.ampA != nil }) {
                         Card(title: "Phase currents") {
-                            PhaseChart(points: curve)
-                                .frame(height: 150)
+                            PhaseChart(points: curve, held: $held)
                         }
                     }
+                } else if let note {
+                    Text(verbatim: note)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
             .padding(.horizontal)
@@ -209,7 +224,29 @@ struct SessionDetailView: View {
         .background(Color(.systemGroupedBackground))
         .navigationTitle(Fmt.day(session.started))
         .navigationBarTitleDisplayMode(.inline)
-        .task { await loadCurve() }
+        .task { await follow() }
+    }
+
+    // The server's own page words the empty detail this way.
+    private var note: String? {
+        guard samplesAnswered else { return nil }
+        return session.open
+            ? "The curves appear with the first readings."
+            : "The samples behind the curves are kept for 90 days by default (WC_RETAIN_DAYS), so this session has none left. The figures above are kept for good."
+    }
+
+    // A closed session is read once. The open one is read again while the
+    // detail is on screen, and one last time after it closes.
+    private func follow() async {
+        await loadCurve()
+        while session.open, !Task.isCancelled {
+            try? await Task.sleep(for: .seconds(15))
+            if Task.isCancelled { break }
+            if let fresh = try? await api.session(id: session.id) {
+                session = fresh
+            }
+            await loadCurve()
+        }
     }
 
     // Server 1.2 serves every stored sample of a session, phases included. An
@@ -219,8 +256,13 @@ struct SessionDetailView: View {
     private func loadCurve() async {
         if let points = try? await api.sessionSamples(id: session.id) {
             curve = points
+            samplesAnswered = true
             return
         }
+        // A server that has answered once has the samples; when a later read
+        // fails, the curve on screen is better than the history's, which
+        // carries no phases.
+        if samplesAnswered { return }
         let age = Int(Date().timeIntervalSince1970) - session.startedAt
         let hours = age / 3600 + 1
         guard hours <= 48 else { return }
@@ -234,6 +276,9 @@ struct SessionDetailView: View {
 // curve so a warm handle can be read against the load that caused it.
 struct TemperatureChart: View {
     let points: [HistoryPoint]
+    @Binding var held: Date?
+
+    @State private var selection: Date?
 
     private static let sensors: [(name: String, key: KeyPath<HistoryPoint, Double?>, color: Color)] = [
         ("Handle", \.handleC, .teal),
@@ -243,27 +288,51 @@ struct TemperatureChart: View {
 
     var body: some View {
         let slim = points.decimated(to: 500)
-        Chart {
-            ForEach(Self.sensors, id: \.name) { sensor in
-                ForEach(slim, id: \.ts) { point in
-                    if let value = point[keyPath: sensor.key] {
-                        LineMark(
-                            x: .value("Time" as String, point.date),
-                            y: .value("°C" as String, value),
-                            series: .value("Sensor" as String, sensor.name)
-                        )
-                        .foregroundStyle(by: .value("Sensor" as String, sensor.name))
-                        .lineStyle(StrokeStyle(lineWidth: 1.5))
+        let reading = held.flatMap { date in
+            slim.filter { $0.handleC != nil || $0.pcbaC != nil || $0.mcuC != nil }.nearest(to: date)
+        }
+        VStack(alignment: .leading, spacing: 8) {
+            ChartReadout(hint: "Drag the chart to read the temperatures",
+                         reading: reading.map { readout($0, withDay: slim.spansDays) })
+            Chart {
+                ForEach(Self.sensors, id: \.name) { sensor in
+                    ForEach(slim, id: \.ts) { point in
+                        if let value = point[keyPath: sensor.key] {
+                            LineMark(
+                                x: .value("Time" as String, point.date),
+                                y: .value("°C" as String, value),
+                                series: .value("Sensor" as String, sensor.name)
+                            )
+                            .foregroundStyle(by: .value("Sensor" as String, sensor.name))
+                            .lineStyle(StrokeStyle(lineWidth: 1.5))
+                        }
                     }
                 }
+                if let reading {
+                    RuleMark(x: .value("Selected" as String, reading.date))
+                        .foregroundStyle(.secondary.opacity(0.6))
+                        .lineStyle(StrokeStyle(lineWidth: 1))
+                }
             }
+            .chartXSelection(value: $selection)
+            .chartForegroundStyleScale(domain: Self.sensors.map(\.name), range: Self.sensors.map(\.color))
+            // Temperatures move within a narrow band; anchoring the axis at zero
+            // would flatten every curve into a line.
+            .chartYScale(domain: .automatic(includesZero: false))
+            .chartYAxisLabel("°C")
+            .chartLegend(position: .bottom, spacing: 8)
+            .frame(height: 150)
         }
-        .chartForegroundStyleScale(domain: Self.sensors.map(\.name), range: Self.sensors.map(\.color))
-        // Temperatures move within a narrow band; anchoring the axis at zero
-        // would flatten every curve into a line.
-        .chartYScale(domain: .automatic(includesZero: false))
-        .chartYAxisLabel("°C")
-        .chartLegend(position: .bottom, spacing: 8)
+        .onChange(of: selection) { _, new in
+            if new != nil { held = new }
+        }
+    }
+
+    private func readout(_ point: HistoryPoint, withDay: Bool) -> Text {
+        Self.sensors.reduce(Text(verbatim: Fmt.moment(point.date, withDay: withDay)).foregroundStyle(.secondary)) { text, sensor in
+            text + Text(verbatim: " · " + sensor.name + " ").foregroundStyle(.secondary)
+                + Text(verbatim: Fmt.temp(point[keyPath: sensor.key])).foregroundStyle(sensor.color)
+        }
     }
 }
 
@@ -271,32 +340,57 @@ struct TemperatureChart: View {
 // three-phase one at a glance.
 struct PhaseChart: View {
     let points: [HistoryPoint]
+    @Binding var held: Date?
 
-    private static let phases: [(name: String, key: KeyPath<HistoryPoint, Double?>, color: Color)] = [
-        ("Phase A", \.ampA, .cyan),
-        ("Phase B", \.ampB, .orange),
-        ("Phase C", \.ampC, .purple),
+    @State private var selection: Date?
+
+    private static let phases: [(name: String, letter: String, key: KeyPath<HistoryPoint, Double?>, color: Color)] = [
+        ("Phase A", "A", \.ampA, .cyan),
+        ("Phase B", "B", \.ampB, .orange),
+        ("Phase C", "C", \.ampC, .purple),
     ]
 
     var body: some View {
         let slim = points.decimated(to: 500)
-        Chart {
-            ForEach(Self.phases, id: \.name) { phase in
-                ForEach(slim, id: \.ts) { point in
-                    if let value = point[keyPath: phase.key] {
-                        LineMark(
-                            x: .value("Time" as String, point.date),
-                            y: .value("A" as String, value),
-                            series: .value("Phase" as String, phase.name)
-                        )
-                        .foregroundStyle(by: .value("Phase" as String, phase.name))
-                        .lineStyle(StrokeStyle(lineWidth: 1.5))
+        let reading = held.flatMap { date in slim.filter { $0.ampA != nil }.nearest(to: date) }
+        VStack(alignment: .leading, spacing: 8) {
+            ChartReadout(hint: "Drag the chart to read the currents",
+                         reading: reading.map { readout($0, withDay: slim.spansDays) })
+            Chart {
+                ForEach(Self.phases, id: \.name) { phase in
+                    ForEach(slim, id: \.ts) { point in
+                        if let value = point[keyPath: phase.key] {
+                            LineMark(
+                                x: .value("Time" as String, point.date),
+                                y: .value("A" as String, value),
+                                series: .value("Phase" as String, phase.name)
+                            )
+                            .foregroundStyle(by: .value("Phase" as String, phase.name))
+                            .lineStyle(StrokeStyle(lineWidth: 1.5))
+                        }
                     }
                 }
+                if let reading {
+                    RuleMark(x: .value("Selected" as String, reading.date))
+                        .foregroundStyle(.secondary.opacity(0.6))
+                        .lineStyle(StrokeStyle(lineWidth: 1))
+                }
             }
+            .chartXSelection(value: $selection)
+            .chartForegroundStyleScale(domain: Self.phases.map(\.name), range: Self.phases.map(\.color))
+            .chartYAxisLabel("A")
+            .chartLegend(position: .bottom, spacing: 8)
+            .frame(height: 150)
         }
-        .chartForegroundStyleScale(domain: Self.phases.map(\.name), range: Self.phases.map(\.color))
-        .chartYAxisLabel("A")
-        .chartLegend(position: .bottom, spacing: 8)
+        .onChange(of: selection) { _, new in
+            if new != nil { held = new }
+        }
+    }
+
+    private func readout(_ point: HistoryPoint, withDay: Bool) -> Text {
+        Self.phases.reduce(Text(verbatim: Fmt.moment(point.date, withDay: withDay)).foregroundStyle(.secondary)) { text, phase in
+            text + Text(verbatim: " · " + phase.letter + " ").foregroundStyle(.secondary)
+                + Text(verbatim: Fmt.amps(point[keyPath: phase.key])).foregroundStyle(phase.color)
+        }
     }
 }

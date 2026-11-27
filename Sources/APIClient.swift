@@ -4,6 +4,7 @@ protocol WCLApi: Sendable {
     var isDemo: Bool { get }
     func live() async throws -> Live
     func sessions() async throws -> [ChargeSession]
+    func session(id: Int) async throws -> ChargeSession?
     func history(hours: Int) async throws -> [HistoryPoint]
     func sessionSamples(id: Int) async throws -> [HistoryPoint]
     func wifi(hours: Int) async throws -> [WifiPoint]
@@ -143,6 +144,14 @@ struct HTTPApi: WCLApi {
     }
 
     private static let pageSize = 200
+
+    // One row, fetched the way the server's own page does it. A server older
+    // than 1.2 ignores both parameters and answers with its newest 200, which
+    // still hold the open session.
+    func session(id: Int) async throws -> ChargeSession? {
+        let rows: [ChargeSession] = try await get("/api/sessions?limit=1&before=\(id + 1)")
+        return rows.first { $0.id == id }
+    }
 
     func wifi(hours: Int) async throws -> [WifiPoint] {
         try await get("/api/wifi?hours=\(min(max(hours, 1), 720))")
