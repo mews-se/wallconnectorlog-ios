@@ -1,5 +1,7 @@
 What's new
 
-• Drag the Power and Grid quality charts, or a session's power curve, to read the value at any moment
+• Read the Wall Connector directly when you have no server: live status, counters and the running charge
+• A session's three curves share one reading: drag any of them to read all three at the same moment
+• A session in progress keeps updating while you look at it
 
 Full story: https://wclog.martinstockzell.se/changelog/
