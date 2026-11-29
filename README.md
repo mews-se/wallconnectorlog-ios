@@ -123,7 +123,7 @@ xcodegen generate
 open WallConnectorLog.xcodeproj
 ```
 
-It builds with Xcode 27.1 and runs on iOS 18 or later, iPhone only. The widget and the app share an
+It builds with Xcode 27.2 and runs on iOS 18 or later, iPhone only. The widget and the app share an
 App Group, `group.se.mews.wallconnectorlog`, declared for both targets in `project.yml` and read in
 `Sources/WidgetBridge.swift`; if Xcode cannot register that group under your team, rename it in all
 three places.
